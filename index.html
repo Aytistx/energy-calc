@@ -198,11 +198,13 @@ fetch("prices.json", { cache: "no-cache" })
   .then(r => r.json())
   .then(d => {
     DATA = d;
-    const when = d.updated_at ? new Date(d.updated_at).toLocaleDateString("uk-UA") : "—";
+    // Наличие подтверждено по страницам товаров (checked_at); без него — время сбора цен.
+    const ts = d.checked_at || d.updated_at;
+    const when = ts ? new Date(ts).toLocaleString("uk-UA", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "—";
     const f = d.fuel || {};
     const fuelTxt = f.a95 ? ` Пальне (середні ціни по Україні): А-95 ${f.a95.toFixed(2)} ₴, ДП ${f.diesel ? f.diesel.toFixed(2) : "—"} ₴.` : "";
     document.getElementById("foot").textContent =
-      `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності з Фокстрот, MOYO, АЛЛО, Comfy, Prom.${fuelTxt} Без реклами продавців.`;
+      `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності (перевірено на сторінках магазинів) з Фокстрот, MOYO, АЛЛО, Comfy, Prom. Оновлюється двічі на день.${fuelTxt} Без реклами продавців.`;
     renderTabs(); renderInputs(); renderResult();
   })
   .catch(() => { document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`; });

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Калькулятор зарядної станції</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #14110f);
+    --card: var(--tg-theme-secondary-bg-color, #1f1a16);
+    --text: var(--tg-theme-text-color, #f6efe2);
+    --hint: var(--tg-theme-hint-color, #a89a86);
+    --accent: #ffb840;
+    --accent-ink: #1a1206;
+    --line: rgba(255, 255, 255, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, "Segoe UI", Roboto, "Montserrat", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px 14px 96px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .sub { color: var(--hint); margin: 0 0 16px; }
+  h2 { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--hint); margin: 22px 0 8px; }
+  .list { display: grid; gap: 8px; }
+  .item { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line);
+          border-radius: 12px; padding: 11px 12px; cursor: pointer; user-select: none; }
+  .item .e { font-size: 20px; width: 26px; text-align: center; }
+  .item .n { flex: 1; }
+  .item .w { color: var(--hint); font-size: 13px; }
+  .item.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .item.on .w { color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; cursor: pointer; }
+  .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+  .need { background: var(--card); border-radius: 14px; padding: 14px; border: 1px solid var(--line); }
+  .need b { color: var(--accent); }
+  .big { font-size: 22px; font-weight: 800; }
+  .note { color: var(--hint); font-size: 12px; margin-top: 8px; }
+  .tier { background: var(--card); border-radius: 14px; padding: 14px; border: 1px solid var(--line); margin-top: 10px; }
+  .tier .t { font-weight: 800; color: var(--accent); margin-bottom: 4px; }
+  .tier .name { font-weight: 600; }
+  .tier .spec { color: var(--hint); font-size: 13px; margin: 4px 0 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .price { font-size: 20px; font-weight: 800; }
+  .btn { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 9px 14px;
+         font-weight: 700; font-size: 14px; cursor: pointer; }
+  .empty { color: var(--hint); padding: 12px 2px; }
+  footer { color: var(--hint); font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>⚡ Яка станція вам потрібна</h1>
+  <p class="sub">Оберіть прилади і скільки годин немає світла — порахуємо і покажемо, де зараз дешевше.</p>
+
+  <h2>Прилади</h2>
+  <div class="list" id="apps"></div>
+
+  <h2>Скільки годин без світла</h2>
+  <div class="chips" id="hours"></div>
+
+  <div id="result"></div>
+  <footer id="foot"></footer>
+</main>
+<script src="calc.js"></script>
+<script>
+"use strict";
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const SHOPS = { foxtrot: "Фокстрот", moyo: "MOYO", allo: "АЛЛО", comfy: "Comfy", prom: "Prom" };
+const HOURS = [2, 4, 6, 8, 12, 16];
+const state = { selected: new Set(["router", "fridge"]), hours: 8 };
+let DATA = null;
+
+const fmt = x => Math.round(x).toLocaleString("uk-UA").replace(/ /g, " ");
+const fmtH = h => !isFinite(h) ? "∞" : (h < 10 ? h.toFixed(1).replace(/\.0$/, "") : String(Math.round(h)));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function openShop(url) {
+  // магазины открываем во внешнем браузере — внутри Telegram покупка неудобна
+  if (tg && tg.openLink) tg.openLink(url); else window.open(url, "_blank");
+}
+
+function renderInputs() {
+  const apps = document.getElementById("apps");
+  apps.innerHTML = DATA.appliances.map(a =>
+    `<div class="item ${state.selected.has(a.key) ? "on" : ""}" data-k="${a.key}">
+       <span class="e">${a.emoji}</span><span class="n">${esc(a.name)}</span><span class="w">${a.watts} Вт</span></div>`
+  ).join("");
+  apps.querySelectorAll(".item").forEach(el => el.onclick = () => {
+    const k = el.dataset.k;
+    state.selected.has(k) ? state.selected.delete(k) : state.selected.add(k);
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+    renderInputs(); renderResult();
+  });
+  const hrs = document.getElementById("hours");
+  hrs.innerHTML = HOURS.map(h => `<div class="chip ${h === state.hours ? "on" : ""}" data-h="${h}">${h} год</div>`).join("");
+  hrs.querySelectorAll(".chip").forEach(el => el.onclick = () => {
+    state.hours = Number(el.dataset.h); renderInputs(); renderResult();
+  });
+}
+
+function renderResult() {
+  const a = DATA.assumptions;
+  const loads = DATA.appliances.filter(x => state.selected.has(x.key)).map(x => ({ ...x, qty: 1 }));
+  const box = document.getElementById("result");
+  if (!loads.length) { box.innerHTML = `<h2>Результат</h2><div class="empty">Оберіть хоча б один прилад.</div>`; return; }
+  const req = EnergyCalc.requirement(loads, state.hours, a);
+  const picks = EnergyCalc.pick(req, DATA.offers, DATA.tiers);
+  const titles = { budget: "💰 Бюджетний", optimal: "⭐ Оптимальний", reserve: "🛡 З запасом" };
+  let html = `<h2>Результат</h2>
+    <div class="need">Прилади спожиють ~<b>${fmt(req.energyWh)} Вт·год</b> за ${state.hours} год.<br>
+      <span class="big">Потрібно від ${fmt(req.batteryWh)} Вт·год і ${fmt(req.ratedW)} Вт</span>
+      <div class="note">Враховано ККД інвертора ${Math.round(a.inverter_eff * 100)}%, глибину розряду ${Math.round(a.dod * 100)}%
+      і запас ${Math.round((a.energy_reserve - 1) * 100)}%. Потужності приладів типові — це наближений розрахунок.</div></div>`;
+  const tiers = ["budget", "optimal", "reserve"].filter(k => picks[k]);
+  if (!tiers.length) {
+    html += `<div class="empty">😕 Під такий набір зараз нічого немає в наявності. Спробуйте менше годин або приберіть найпотужніший прилад.</div>`;
+  }
+  tiers.forEach((k, i) => {
+    const o = picks[k];
+    html += `<div class="tier"><div class="t">${titles[k]}</div><div class="name">${esc(o.name)}</div>
+      <div class="spec">${fmt(o.cap)} Вт·год · ${fmt(o.pw)} Вт · протримає цей набір ~${fmtH(EnergyCalc.runtimeHours(o.cap, req.avgW, a))} год</div>
+      <div class="row"><span class="price">${fmt(o.price)} ₴ <small style="font-weight:400;color:var(--hint)">${SHOPS[o.shop] || o.shop}</small></span>
+      <button class="btn" data-i="${i}">У магазин</button></div></div>`;
+  });
+  box.innerHTML = html;
+  box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(picks[tiers[Number(b.dataset.i)]].url));
+}
+
+fetch("prices.json", { cache: "no-cache" })
+  .then(r => r.json())
+  .then(d => {
+    DATA = d;
+    const when = d.updated_at ? new Date(d.updated_at).toLocaleDateString("uk-UA") : "—";
+    document.getElementById("foot").textContent =
+      `Ціни станом на ${when}: ${d.offers.length} моделей у наявності з Фокстрот, MOYO, АЛЛО, Comfy, Prom. Без реклами продавців.`;
+    renderInputs(); renderResult();
+  })
+  .catch(() => { document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`; });
+</script>
+</body>
+</html>

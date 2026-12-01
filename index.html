@@ -48,12 +48,22 @@
          font-weight: 700; font-size: 14px; cursor: pointer; }
   .empty { color: var(--hint); padding: 12px 2px; }
   footer { color: var(--hint); font-size: 12px; margin-top: 18px; }
+  .tabs { display: flex; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin: 6px 0 4px; }
+  .tab { flex: 1; text-align: center; padding: 9px 6px; border-radius: 9px; cursor: pointer; font-weight: 700; color: var(--hint); }
+  .tab.on { background: var(--accent); color: var(--accent-ink); }
+  .warn { background: rgba(255, 90, 60, 0.10); border: 1px solid rgba(255, 90, 60, 0.35); border-radius: 12px;
+          padding: 10px 12px; font-size: 13px; margin-top: 10px; }
+  .fuel { color: var(--accent); font-weight: 700; }
 </style>
 </head>
 <body>
 <main>
-  <h1>⚡ Яка станція вам потрібна</h1>
+  <h1 id="title">⚡ Яка станція вам потрібна</h1>
   <p class="sub">Оберіть прилади і скільки годин немає світла — порахуємо і покажемо, де зараз дешевше.</p>
+  <div class="tabs" id="tabs">
+    <div class="tab on" data-t="station">🔋 Станції</div>
+    <div class="tab" data-t="generator">⛽ Генератори</div>
+  </div>
 
   <h2>Прилади</h2>
   <div class="list" id="apps"></div>
@@ -76,7 +86,9 @@ if (tg) {
 
 const SHOPS = { foxtrot: "Фокстрот", moyo: "MOYO", allo: "АЛЛО", comfy: "Comfy", prom: "Prom" };
 const HOURS = [2, 4, 6, 8, 12, 16];
-const state = { selected: new Set(["router", "fridge"]), hours: 8 };
+const state = { selected: new Set(["router", "fridge"]), hours: 8, tab: "station" };
+const FUEL_NAMES = { petrol: "А-95", diesel: "ДП", lpg: "газ" };
+const FUEL_KEY = { petrol: "a95", diesel: "diesel", lpg: "lpg" };
 let DATA = null;
 
 const fmt = x => Math.round(x).toLocaleString("uk-UA").replace(/ /g, " ");
@@ -107,7 +119,17 @@ function renderInputs() {
   });
 }
 
+function renderTabs() {
+  document.querySelectorAll(".tab").forEach(el => {
+    el.classList.toggle("on", el.dataset.t === state.tab);
+    el.onclick = () => { state.tab = el.dataset.t; renderTabs(); renderResult(); };
+  });
+  document.getElementById("title").textContent =
+    state.tab === "station" ? "⚡ Яка станція вам потрібна" : "⛽ Який генератор вам потрібен";
+}
+
 function renderResult() {
+  if (state.tab === "generator") return renderGenerators();
   const a = DATA.assumptions;
   const loads = DATA.appliances.filter(x => state.selected.has(x.key)).map(x => ({ ...x, qty: 1 }));
   const box = document.getElementById("result");
@@ -135,14 +157,53 @@ function renderResult() {
   box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(picks[tiers[Number(b.dataset.i)]].url));
 }
 
+function renderGenerators() {
+  const gp = DATA.gen_params;
+  const box = document.getElementById("result");
+  const loads = DATA.appliances.filter(x => state.selected.has(x.key)).map(x => ({ ...x, qty: 1 }));
+  if (!loads.length) { box.innerHTML = `<h2>Результат</h2><div class="empty">Оберіть хоча б один прилад.</div>`; return; }
+  if (!DATA.generators || !DATA.generators.length) {
+    box.innerHTML = `<h2>Результат</h2><div class="empty">Ціни на генератори ще збираються — загляньте завтра.</div>`; return;
+  }
+  const req = EnergyCalc.genRequirement(loads, gp);
+  const picks = EnergyCalc.pickGenerators(req, DATA.generators, DATA.tiers);
+  const fuelPrice = g => (DATA.fuel || {})[FUEL_KEY[g.fuel]];
+  let html = `<h2>Результат</h2>
+    <div class="need">Середнє навантаження ~<b>${fmt(req.avgW)} Вт</b>, у піку з пусковими струмами ~<b>${fmt(req.maxW)} Вт</b>.<br>
+      <span class="big">Потрібен генератор від ${(req.ratedW / 1000).toFixed(1)} кВт</span>
+      ${req.needsInverter ? `<div class="note">⚡ Серед приладів є котел / техніка з електронікою — радимо <b>інверторний</b> генератор (чиста синусоїда). Звичайний може їх пошкодити.</div>` : ""}
+      <div class="note">Витрату пального рахуємо наближено: магазини рідко її вказують, а вона залежить від навантаження.</div></div>`;
+  const tiers = ["budget", "optimal", "reserve"].filter(k => picks[k]);
+  const titles = { budget: "💰 Бюджетний", optimal: "⭐ Оптимальний", reserve: "🛡 З запасом" };
+  if (!tiers.length) html += `<div class="empty">😕 Під такий набір зараз немає відповідного генератора в наявності.</div>`;
+  tiers.forEach((k, i) => {
+    const g = picks[k];
+    const lph = EnergyCalc.fuelLph(g, req.avgW, gp);
+    const liters = lph * state.hours;
+    const price = fuelPrice(g);
+    const cost = price ? ` ≈ <span class="fuel">${fmt(liters * price)} ₴</span>` : "";
+    const tank = g.tank ? ` · бак ${fmt(g.tank)} л ≈ ${fmtH(g.tank / lph)} год` : "";
+    html += `<div class="tier"><div class="t">${titles[k]}</div><div class="name">${esc(g.name)}</div>
+      <div class="spec">${(g.rated / 1000).toFixed(1)} кВт${g.inverter ? " · інверторний" : ""} · ${FUEL_NAMES[g.fuel]}${tank}<br>
+      За ${state.hours} год: ~${liters.toFixed(1)} л пального${cost}</div>
+      <div class="row"><span class="price">${fmt(g.price)} ₴ <small style="font-weight:400;color:var(--hint)">${SHOPS[g.shop] || g.shop}</small></span>
+      <button class="btn" data-i="${i}">У магазин</button></div></div>`;
+  });
+  html += `<div class="warn">⚠️ Генератор — тільки надворі або на балконі з протягом: вихлоп містить чадний газ. Пальне зберігайте в каністрах подалі від житла. У багатоквартирному будинку генератор часто взагалі не варіант.</div>`;
+  box.innerHTML = html;
+  box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(picks[tiers[Number(b.dataset.i)]].url));
+}
+
 fetch("prices.json", { cache: "no-cache" })
   .then(r => r.json())
   .then(d => {
     DATA = d;
     const when = d.updated_at ? new Date(d.updated_at).toLocaleDateString("uk-UA") : "—";
+    const f = d.fuel || {};
+    const fuelTxt = f.a95 ? ` Пальне (середні ціни по Україні): А-95 ${f.a95.toFixed(2)} ₴, ДП ${f.diesel ? f.diesel.toFixed(2) : "—"} ₴.` : "";
     document.getElementById("foot").textContent =
-      `Ціни станом на ${when}: ${d.offers.length} моделей у наявності з Фокстрот, MOYO, АЛЛО, Comfy, Prom. Без реклами продавців.`;
-    renderInputs(); renderResult();
+      `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності з Фокстрот, MOYO, АЛЛО, Comfy, Prom.${fuelTxt} Без реклами продавців.`;
+    renderTabs(); renderInputs(); renderResult();
   })
   .catch(() => { document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`; });
 </script>

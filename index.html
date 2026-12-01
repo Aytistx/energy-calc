@@ -6,11 +6,12 @@
 <title>Калькулятор зарядної станції</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  :root {
-    --bg: var(--tg-theme-bg-color, #14110f);
-    --card: var(--tg-theme-secondary-bg-color, #1f1a16);
-    --text: var(--tg-theme-text-color, #f6efe2);
-    --hint: var(--tg-theme-hint-color, #a89a86);
+  :root { color-scheme: dark;
+    /* Тема всегда тёмная, цвета Telegram намеренно не берём: в светлой теме янтарь нечитаем */
+    --bg: #14110f;
+    --card: #1f1a16;
+    --text: #f6efe2;
+    --hint: #a89a86;
     --accent: #ffb840;
     --accent-ink: #1a1206;
     --line: rgba(255, 255, 255, 0.08);
@@ -67,7 +68,11 @@
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
+if (tg) {
+  tg.ready(); tg.expand();
+  // шапка и фон самого окна Telegram — в цвет страницы, иначе в светлой теме сверху белая полоса
+  try { tg.setHeaderColor("#14110f"); tg.setBackgroundColor("#14110f"); } catch (e) { /* старые клиенты */ }
+}
 
 const SHOPS = { foxtrot: "Фокстрот", moyo: "MOYO", allo: "АЛЛО", comfy: "Comfy", prom: "Prom" };
 const HOURS = [2, 4, 6, 8, 12, 16];

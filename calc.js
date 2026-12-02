@@ -87,9 +87,43 @@
     return { budget: budget, optimal: optimal, reserve: reserve };
   }
 
+  // Остальные подходящие варианты (кроме трёх основных) — для списка «Інші варіанти» со страницами.
+  // Фильтр тот же, что в pick/pickGenerators, чтобы в списке не было того, что не потянет нагрузку.
+  // sortBy: "price" — по цене; "size" — по ёмкости (станции) / мощности (генераторы), при равенстве по цене.
+  function alternatives(kind, req, items, picks, sortBy) {
+    const chosen = new Set([picks.budget, picks.optimal, picks.reserve].filter(Boolean));
+    const fits = kind === "generator"
+      ? items.filter(g => g.rated >= req.ratedW && g.max >= req.maxW && (g.inverter || !req.needsInverter))
+      : items.filter(o => o.cap >= req.batteryWh && o.pw >= req.ratedW);
+    const size = kind === "generator" ? (x => x.rated) : (x => x.cap);
+    const rest = fits.filter(x => !chosen.has(x));
+    return sortBy === "size"
+      ? rest.sort((x, y) => size(x) - size(y) || x.price - y.price)
+      : rest.sort((x, y) => x.price - y.price);
+  }
+
+  function paginate(list, page, perPage) {
+    const pages = Math.max(1, Math.ceil(list.length / perPage));
+    const p = Math.min(Math.max(0, page), pages - 1);
+    return { items: list.slice(p * perPage, (p + 1) * perPage), page: p, pages: pages };
+  }
+
+  // Номера страниц для компактного переключателя: первая, последняя и соседние с текущей,
+  // разрывы — null (рисуется «…»). Иначе при 80+ страницах кнопки занимают пол-экрана.
+  function pageWindow(page, pages, around) {
+    const r = around === undefined ? 1 : around;
+    const out = [];
+    for (let p = 0; p < pages; p++) {
+      if (p === 0 || p === pages - 1 || Math.abs(p - page) <= r) out.push(p);
+      else if (out[out.length - 1] !== null) out.push(null);
+    }
+    return out;
+  }
+
   const api = {
     requirement: requirement, runtimeHours: runtimeHours, pick: pick,
     genRequirement: genRequirement, fuelLph: fuelLph, pickGenerators: pickGenerators,
+    alternatives: alternatives, paginate: paginate, pageWindow: pageWindow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EnergyCalc = api;

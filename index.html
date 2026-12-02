@@ -54,6 +54,24 @@
   .warn { background: rgba(255, 90, 60, 0.10); border: 1px solid rgba(255, 90, 60, 0.35); border-radius: 12px;
           padding: 10px 12px; font-size: 13px; margin-top: 10px; }
   .fuel { color: var(--accent); font-weight: 700; }
+  .alt { background: var(--card); border-radius: 12px; padding: 11px 12px; border: 1px solid var(--line); margin-top: 8px; }
+  .alt .name { font-weight: 600; font-size: 14px; }
+  .alt .spec { color: var(--hint); font-size: 12px; margin: 3px 0 6px; }
+  .alt .price { font-size: 17px; }
+  .alt .btn { padding: 7px 12px; font-size: 13px; }
+  .althead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 22px 0 4px; }
+  .althead h2 { margin: 0; }
+  .sorts { display: flex; gap: 6px; }
+  .sorts .chip { padding: 5px 10px; font-size: 12px; }
+  .pager { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; justify-content: center; }
+  .pager { flex-wrap: nowrap; align-items: center; }
+  .pager .chip { min-width: 38px; text-align: center; padding: 7px 10px; }
+  .pager .gap { color: var(--hint); padding: 0 2px; }
+  .alt.is-used { border: 2px solid #ff4d3a; background: rgba(255, 77, 58, 0.07); }
+  .used { background: #ff4d3a; color: #fff; font-weight: 800; font-size: 13px; border-radius: 8px;
+          padding: 6px 10px; margin: -2px 0 8px; letter-spacing: .02em; }
+  .olxnew { display: inline-block; background: rgba(255,255,255,0.08); color: var(--hint); font-size: 12px;
+            border-radius: 6px; padding: 3px 8px; margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -84,9 +102,15 @@ if (tg) {
   try { tg.setHeaderColor("#14110f"); tg.setBackgroundColor("#14110f"); } catch (e) { /* старые клиенты */ }
 }
 
-const SHOPS = { foxtrot: "Фокстрот", moyo: "MOYO", allo: "АЛЛО", comfy: "Comfy", prom: "Prom" };
+const SHOPS = { foxtrot: "Фокстрот", moyo: "MOYO", allo: "АЛЛО", comfy: "Comfy", prom: "Prom",
+                epicentr: "Епіцентр", citrus: "Цитрус", maudau: "MAUDAU", hotline: "Hotline", olx: "OLX" };
+// Оголошення OLX не потрапляють у три основні варіанти: без гарантії, часто б/у
+const notOlx = x => x.shop !== "olx";
 const HOURS = [2, 4, 6, 8, 12, 16];
-const state = { selected: new Set(["router", "fridge"]), hours: 8, tab: "station" };
+const state = { selected: new Set(["router", "fridge"]), hours: 8, tab: "station", altPage: 0, altSort: "price" };
+const PER_PAGE = 5;
+// Объекты, на которые сейчас указывают кнопки «У магазин» (основные варианты + текущая страница списка)
+let shown = [];
 const FUEL_NAMES = { petrol: "А-95", diesel: "ДП", lpg: "газ" };
 const FUEL_KEY = { petrol: "a95", diesel: "diesel", lpg: "lpg" };
 let DATA = null;
@@ -110,32 +134,76 @@ function renderInputs() {
     const k = el.dataset.k;
     state.selected.has(k) ? state.selected.delete(k) : state.selected.add(k);
     if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
-    renderInputs(); renderResult();
+    state.altPage = 0; renderInputs(); renderResult();
   });
   const hrs = document.getElementById("hours");
   hrs.innerHTML = HOURS.map(h => `<div class="chip ${h === state.hours ? "on" : ""}" data-h="${h}">${h} год</div>`).join("");
   hrs.querySelectorAll(".chip").forEach(el => el.onclick = () => {
-    state.hours = Number(el.dataset.h); renderInputs(); renderResult();
+    state.hours = Number(el.dataset.h); state.altPage = 0; renderInputs(); renderResult();
   });
 }
 
 function renderTabs() {
   document.querySelectorAll(".tab").forEach(el => {
     el.classList.toggle("on", el.dataset.t === state.tab);
-    el.onclick = () => { state.tab = el.dataset.t; renderTabs(); renderResult(); };
+    el.onclick = () => { state.tab = el.dataset.t; state.altPage = 0; renderTabs(); renderResult(); };
   });
   document.getElementById("title").textContent =
     state.tab === "station" ? "⚡ Яка станція вам потрібна" : "⛽ Який генератор вам потрібен";
 }
 
+const shopName = x => x.shop === "hotline" && x.n ? `Hotline · ${x.n} пропозицій` : (SHOPS[x.shop] || x.shop);
+// Плашка над карткою: б/у — червона й помітна, нове з OLX — сіра
+const badge = x => x.used ? `<div class="used">⚠️ Б/У — вживаний товар · оголошення OLX</div>`
+  : (x.shop === "olx" ? `<div class="olxnew">Оголошення OLX · нове</div>` : "");
+
+// Секция «Інші варіанти»: остальные подходящие модели по 5 на странице, сортировка по цене или размеру.
+function altSection(kind, req, items, picks, specFn) {
+  const all = EnergyCalc.alternatives(kind, req, items, picks, state.altSort);
+  if (!all.length) return "";
+  const pg = EnergyCalc.paginate(all, state.altPage, PER_PAGE);
+  state.altPage = pg.page;
+  const sizeLabel = kind === "generator" ? "За потужністю" : "За ємністю";
+  let html = `<div class="althead"><h2>Інші варіанти · ${all.length}</h2>
+    <div class="sorts"><div class="chip ${state.altSort === "price" ? "on" : ""}" data-s="price">Дешевші</div>
+    <div class="chip ${state.altSort === "size" ? "on" : ""}" data-s="size">${sizeLabel}</div></div></div>`;
+  pg.items.forEach(x => {
+    const i = shown.push(x) - 1;
+    html += `<div class="alt${x.used ? " is-used" : ""}">${badge(x)}<div class="name">${esc(x.name)}</div><div class="spec">${specFn(x)}</div>
+      <div class="row"><span class="price">${fmt(x.price)} ₴ <small style="font-weight:400;color:var(--hint)">${shopName(x)}</small></span>
+      <button class="btn" data-i="${i}">У магазин</button></div></div>`;
+  });
+  if (pg.pages > 1) {
+    const prev = pg.page > 0 ? `<div class="chip" data-p="${pg.page - 1}">‹</div>` : "";
+    const next = pg.page < pg.pages - 1 ? `<div class="chip" data-p="${pg.page + 1}">›</div>` : "";
+    html += `<div class="pager">${prev}` + EnergyCalc.pageWindow(pg.page, pg.pages).map(p => p === null
+      ? `<span class="gap">…</span>`
+      : `<div class="chip ${p === pg.page ? "on" : ""}" data-p="${p}">${p + 1}</div>`).join("") + `${next}</div>`;
+  }
+  return html;
+}
+
+function bindResult(box) {
+  box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(shown[Number(b.dataset.i)].url));
+  box.querySelectorAll(".sorts .chip").forEach(c => c.onclick = () => {
+    state.altSort = c.dataset.s; state.altPage = 0; renderResult();
+  });
+  box.querySelectorAll(".pager .chip").forEach(c => c.onclick = () => {
+    state.altPage = Number(c.dataset.p); renderResult();
+    const head = box.querySelector(".althead");
+    if (head) head.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
 function renderResult() {
+  shown = [];
   if (state.tab === "generator") return renderGenerators();
   const a = DATA.assumptions;
   const loads = DATA.appliances.filter(x => state.selected.has(x.key)).map(x => ({ ...x, qty: 1 }));
   const box = document.getElementById("result");
   if (!loads.length) { box.innerHTML = `<h2>Результат</h2><div class="empty">Оберіть хоча б один прилад.</div>`; return; }
   const req = EnergyCalc.requirement(loads, state.hours, a);
-  const picks = EnergyCalc.pick(req, DATA.offers, DATA.tiers);
+  const picks = EnergyCalc.pick(req, DATA.offers.filter(notOlx), DATA.tiers);
   const titles = { budget: "💰 Бюджетний", optimal: "⭐ Оптимальний", reserve: "🛡 З запасом" };
   let html = `<h2>Результат</h2>
     <div class="need">Прилади спожиють ~<b>${fmt(req.energyWh)} Вт·год</b> за ${state.hours} год.<br>
@@ -146,15 +214,18 @@ function renderResult() {
   if (!tiers.length) {
     html += `<div class="empty">😕 Під такий набір зараз нічого немає в наявності. Спробуйте менше годин або приберіть найпотужніший прилад.</div>`;
   }
-  tiers.forEach((k, i) => {
+  tiers.forEach(k => {
     const o = picks[k];
+    const i = shown.push(o) - 1;
     html += `<div class="tier"><div class="t">${titles[k]}</div><div class="name">${esc(o.name)}</div>
       <div class="spec">${fmt(o.cap)} Вт·год · ${fmt(o.pw)} Вт · протримає цей набір ~${fmtH(EnergyCalc.runtimeHours(o.cap, req.avgW, a))} год</div>
-      <div class="row"><span class="price">${fmt(o.price)} ₴ <small style="font-weight:400;color:var(--hint)">${SHOPS[o.shop] || o.shop}</small></span>
+      <div class="row"><span class="price">${fmt(o.price)} ₴ <small style="font-weight:400;color:var(--hint)">${shopName(o)}</small></span>
       <button class="btn" data-i="${i}">У магазин</button></div></div>`;
   });
+  html += altSection("station", req, DATA.offers, picks,
+    o => `${fmt(o.cap)} Вт·год · ${fmt(o.pw)} Вт · ~${fmtH(EnergyCalc.runtimeHours(o.cap, req.avgW, a))} год`);
   box.innerHTML = html;
-  box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(picks[tiers[Number(b.dataset.i)]].url));
+  bindResult(box);
 }
 
 function renderGenerators() {
@@ -166,7 +237,7 @@ function renderGenerators() {
     box.innerHTML = `<h2>Результат</h2><div class="empty">Ціни на генератори ще збираються — загляньте завтра.</div>`; return;
   }
   const req = EnergyCalc.genRequirement(loads, gp);
-  const picks = EnergyCalc.pickGenerators(req, DATA.generators, DATA.tiers);
+  const picks = EnergyCalc.pickGenerators(req, DATA.generators.filter(notOlx), DATA.tiers);
   const fuelPrice = g => (DATA.fuel || {})[FUEL_KEY[g.fuel]];
   let html = `<h2>Результат</h2>
     <div class="need">Середнє навантаження ~<b>${fmt(req.avgW)} Вт</b>, у піку з пусковими струмами ~<b>${fmt(req.maxW)} Вт</b>.<br>
@@ -176,8 +247,9 @@ function renderGenerators() {
   const tiers = ["budget", "optimal", "reserve"].filter(k => picks[k]);
   const titles = { budget: "💰 Бюджетний", optimal: "⭐ Оптимальний", reserve: "🛡 З запасом" };
   if (!tiers.length) html += `<div class="empty">😕 Під такий набір зараз немає відповідного генератора в наявності.</div>`;
-  tiers.forEach((k, i) => {
+  tiers.forEach(k => {
     const g = picks[k];
+    const i = shown.push(g) - 1;
     const lph = EnergyCalc.fuelLph(g, req.avgW, gp);
     const liters = lph * state.hours;
     const price = fuelPrice(g);
@@ -186,12 +258,17 @@ function renderGenerators() {
     html += `<div class="tier"><div class="t">${titles[k]}</div><div class="name">${esc(g.name)}</div>
       <div class="spec">${(g.rated / 1000).toFixed(1)} кВт${g.inverter ? " · інверторний" : ""} · ${FUEL_NAMES[g.fuel]}${tank}<br>
       За ${state.hours} год: ~${liters.toFixed(1)} л пального${cost}</div>
-      <div class="row"><span class="price">${fmt(g.price)} ₴ <small style="font-weight:400;color:var(--hint)">${SHOPS[g.shop] || g.shop}</small></span>
+      <div class="row"><span class="price">${fmt(g.price)} ₴ <small style="font-weight:400;color:var(--hint)">${shopName(g)}</small></span>
       <button class="btn" data-i="${i}">У магазин</button></div></div>`;
+  });
+  html += altSection("generator", req, DATA.generators, picks, g => {
+    const liters = EnergyCalc.fuelLph(g, req.avgW, gp) * state.hours;
+    const price = fuelPrice(g);
+    return `${(g.rated / 1000).toFixed(1)} кВт${g.inverter ? " · інверторний" : ""} · ${FUEL_NAMES[g.fuel]} · за ${state.hours} год ~${liters.toFixed(1)} л${price ? ` ≈ ${fmt(liters * price)} ₴` : ""}`;
   });
   html += `<div class="warn">⚠️ Генератор — тільки надворі або на балконі з протягом: вихлоп містить чадний газ. Пальне зберігайте в каністрах подалі від житла. У багатоквартирному будинку генератор часто взагалі не варіант.</div>`;
   box.innerHTML = html;
-  box.querySelectorAll(".btn").forEach(b => b.onclick = () => openShop(picks[tiers[Number(b.dataset.i)]].url));
+  bindResult(box);
 }
 
 fetch("prices.json", { cache: "no-cache" })
@@ -202,9 +279,11 @@ fetch("prices.json", { cache: "no-cache" })
     const ts = d.checked_at || d.updated_at;
     const when = ts ? new Date(ts).toLocaleString("uk-UA", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "—";
     const f = d.fuel || {};
+    const present = new Set([...d.offers, ...(d.generators || [])].map(x => x.shop));
+    const shopsTxt = Object.keys(SHOPS).filter(k => present.has(k)).map(k => SHOPS[k]).join(", ");
     const fuelTxt = f.a95 ? ` Пальне (середні ціни по Україні): А-95 ${f.a95.toFixed(2)} ₴, ДП ${f.diesel ? f.diesel.toFixed(2) : "—"} ₴.` : "";
     document.getElementById("foot").textContent =
-      `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності (перевірено на сторінках магазинів) з Фокстрот, MOYO, АЛЛО, Comfy, Prom. Оновлюється двічі на день.${fuelTxt} Без реклами продавців.`;
+      `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності (перевірено на сторінках магазинів; Hotline і OLX — за актуальними пропозиціями) з ${shopsTxt}. Оновлюється двічі на день.${fuelTxt} Без реклами продавців.`;
     renderTabs(); renderInputs(); renderResult();
   })
   .catch(() => { document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`; });

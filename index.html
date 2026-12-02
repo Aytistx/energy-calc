@@ -92,7 +92,7 @@
   <div id="result"></div>
   <footer id="foot"></footer>
 </main>
-<script src="calc.js"></script>
+<script src="calc.js?v=202612020254"></script>
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -284,9 +284,17 @@ fetch("prices.json", { cache: "no-cache" })
     const fuelTxt = f.a95 ? ` Пальне (середні ціни по Україні): А-95 ${f.a95.toFixed(2)} ₴, ДП ${f.diesel ? f.diesel.toFixed(2) : "—"} ₴.` : "";
     document.getElementById("foot").textContent =
       `Ціни станом на ${when}: ${d.offers.length} станцій і ${(d.generators || []).length} генераторів у наявності (перевірено на сторінках магазинів; Hotline і OLX — за актуальними пропозиціями) з ${shopsTxt}. Оновлюється двічі на день.${fuelTxt} Без реклами продавців.`;
+    if (typeof EnergyCalc.alternatives !== "function") {
+      // старая версия calc.js из кэша Telegram: показываем подсказку вместо пустого экрана
+      document.getElementById("result").innerHTML = `<div class="empty">Оновіть калькулятор: закрийте його і відкрийте знову.</div>`;
+      return;
+    }
     renderTabs(); renderInputs(); renderResult();
   })
-  .catch(() => { document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`; });
+  .catch(e => {
+    console.error(e);
+    document.getElementById("result").innerHTML = `<div class="empty">Не вдалося завантажити ціни. Спробуйте пізніше.</div>`;
+  });
 </script>
 </body>
 </html>
